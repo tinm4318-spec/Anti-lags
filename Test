@@ -2904,6 +2904,9 @@ stashTab:Button({
         end
         task.wait(0.7)
         say(";clone me")    task.wait(0.7)
+        GH.tp.allow(2)
+        char.HumanoidRootPart.CFrame = char.HumanoidRootPart.CFrame + Vector3.new(0, 12, 0)
+        task.wait(0.3)
         say(";unfreeze me") task.wait(0.7)
         say(";unmute me")
         stopArkenForce()
@@ -3923,10 +3926,45 @@ end
 do
 local cloneTab = hub:Tab({ Title = "Clone Checker", Icon = "users" })
 cloneTab:Section({ Title = "Clones" })
+cloneTab:Paragraph({ Title = " ", Desc = "Only detects Bucket and Enlighten (Arkenstone)." })
 local cloneStatus = cloneTab:Paragraph({ Title = "Status", Desc = "idle" })
 
 local cloneRowCache = {}
 local cloneAutoGen = 0
+local cloneHighlightOn = false
+local cloneHighlights = {}
+
+local function cloneHighlightClear()
+    for _, hl in pairs(cloneHighlights) do
+        pcall(function() hl:Destroy() end)
+    end
+    cloneHighlights = {}
+end
+
+local function cloneHighlightApply(found)
+    if not cloneHighlightOn then return end
+    local seen = {}
+    for _, data in ipairs(found) do
+        seen[data.model] = true
+        if not cloneHighlights[data.model] then
+            local hl = Instance.new("Highlight")
+            hl.FillColor = Color3.fromRGB(255, 255, 255)
+            hl.FillTransparency = 0.6
+            hl.OutlineColor = data.hasArken and Color3.fromRGB(0, 255, 255) or Color3.fromRGB(0, 170, 255)
+            hl.OutlineTransparency = 0
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Adornee = data.model
+            hl.Parent = coreGui
+            cloneHighlights[data.model] = hl
+        end
+    end
+    for model, hl in pairs(cloneHighlights) do
+        if not seen[model] then
+            pcall(function() hl:Destroy() end)
+            cloneHighlights[model] = nil
+        end
+    end
+end
 
 local function clearCloneRows()
     for _, btn in ipairs(cloneRowCache) do
@@ -4033,6 +4071,7 @@ local function renderCloneList()
 
     if #found == 0 then
         cloneStatus:SetDesc("no clones holding items found")
+        cloneHighlightApply(found)
         return
     end
 
@@ -4057,9 +4096,22 @@ local function renderCloneList()
         table.insert(cloneRowCache, btn)
     end
     cloneStatus:SetDesc(#found .. " clone(s) holding items")
+    cloneHighlightApply(found)
 end
 
 cloneTab:Button({ Title = "Refresh Clone List", Callback = renderCloneList })
+cloneTab:Toggle({
+    Title = "Highlight Clones",
+    Callback = function(v)
+        cloneHighlightOn = v
+        if v then
+            renderCloneList()
+        else
+            cloneHighlightClear()
+        end
+    end,
+})
+GH.cloneHighlightClear = cloneHighlightClear
 cloneTab:Toggle({
     Title = "Auto Refresh (every 3s)",
     Callback = function(v)
@@ -4291,6 +4343,7 @@ function GH.shutdown()
     pcall(GH.dropStop)
     pcall(GH.tagStopAll)
     if GH.rotToolShutdown then pcall(GH.rotToolShutdown) end
+    if GH.cloneHighlightClear then pcall(GH.cloneHighlightClear) end
     pcall(stopArkenForce)
     pcall(clearStash)
     if GH.inv and GH.inv.on() then pcall(GH.inv.disable) end
