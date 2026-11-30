@@ -3370,7 +3370,7 @@ antis:Toggle({
     end,
 })
 
-GH.spray = { name = nil, on = false, gen = 0, conn = nil, keptMap = {}, map = {}, dropdown = nil, radius = 100, mode = "Normal", ALL = "\0ALL" }
+GH.spray = { name = nil, on = false, gen = 0, conn = nil, keptMap = {}, radiusKept = nil, map = {}, dropdown = nil, radius = 100, mode = "Normal", target = "Spray", ALL = "\0ALL" }
 
 function GH.sprayLabels()
     local names = { "All Players" }
@@ -3420,6 +3420,13 @@ function GH.sprayNearParts(folder, origin)
     return nil
 end
 
+function GH.sprayUnit(d)
+    if GH.spray.target == "Brick" then
+        return d.Parent or d
+    end
+    return d
+end
+
 function GH.spraySweep(gen)
     local s = GH.spray
     local bricks = workspace:FindFirstChild("Bricks")
@@ -3432,41 +3439,57 @@ function GH.spraySweep(gen)
         if not origin then return 0 end
         local folder = isAll and bricks or bricks:FindFirstChild(s.name)
         if not folder then return 0 end
+
+        local sprays = {}
         local parts = GH.sprayNearParts(folder, origin)
         if parts then
             for _, part in ipairs(parts) do
                 if part.Name == "Spray" then
-                    pcall(function() part:Destroy() end)
-                    removed = removed + 1
+                    table.insert(sprays, part)
                 else
                     for _, c in ipairs(part:GetChildren()) do
-                        if c.Name == "Spray" then
-                            pcall(function() c:Destroy() end)
-                            removed = removed + 1
-                        end
+                        if c.Name == "Spray" then table.insert(sprays, c) end
                     end
                 end
             end
-            return removed
+        else
+            for _, d in ipairs(folder:GetDescendants()) do
+                if d.Name == "Spray" and GH.sprayNear(d, origin) then table.insert(sprays, d) end
+            end
         end
-        for _, d in ipairs(folder:GetDescendants()) do
-            if d.Name == "Spray" and GH.sprayNear(d, origin) then
-                pcall(function() d:Destroy() end)
+
+        if s.radiusKept and not s.radiusKept.Parent then s.radiusKept = nil end
+        local keep = s.radiusKept
+        if keep then
+            local stillIn = false
+            for _, d in ipairs(sprays) do
+                if GH.sprayUnit(d) == keep then stillIn = true break end
+            end
+            if not stillIn then keep = nil end
+        end
+        for _, d in ipairs(sprays) do
+            local unit = GH.sprayUnit(d)
+            if not keep then
+                keep = unit
+            elseif unit ~= keep then
+                pcall(function() unit:Destroy() end)
                 removed = removed + 1
             end
         end
+        s.radiusKept = keep
         return removed
     end
 
     local function sweepFolder(folder, key)
-        if s.keptMap[key] and not s.keptMap[key]:IsDescendantOf(folder) then s.keptMap[key] = nil end
+        if s.keptMap[key] and not s.keptMap[key].Parent then s.keptMap[key] = nil end
         local seen = 0
         for _, d in ipairs(folder:GetDescendants()) do
             if d.Name == "Spray" then
+                local unit = GH.sprayUnit(d)
                 if not s.keptMap[key] then
-                    s.keptMap[key] = d
-                elseif d ~= s.keptMap[key] then
-                    pcall(function() d:Destroy() end)
+                    s.keptMap[key] = unit
+                elseif unit ~= s.keptMap[key] then
+                    pcall(function() unit:Destroy() end)
                     removed = removed + 1
                 end
             end
@@ -3509,6 +3532,7 @@ function GH.sprayStart()
         return
     end
     s.keptMap = {}
+    s.radiusKept = nil
     local gen = s.gen
     local isAll = s.name == s.ALL
     s.conn = bricks.DescendantAdded:Connect(function(d)
@@ -3517,17 +3541,21 @@ function GH.sprayStart()
         while top.Parent and top.Parent ~= bricks do top = top.Parent end
         if top.Parent ~= bricks then return end
         if not isAll and top.Name ~= s.name then return end
+        local unit = GH.sprayUnit(d)
         if s.mode == "Radius" then
             local origin = GH.sprayOrigin()
-            if origin and GH.sprayNear(d, origin) then
-                task.defer(function() pcall(function() d:Destroy() end) end)
+            if not origin or not GH.sprayNear(d, origin) then return end
+            if not s.radiusKept or not s.radiusKept.Parent then
+                s.radiusKept = unit
+            elseif unit ~= s.radiusKept then
+                task.defer(function() pcall(function() unit:Destroy() end) end)
             end
         else
             local key = isAll and top or s.name
             if not s.keptMap[key] or not s.keptMap[key].Parent then
-                s.keptMap[key] = d
+                s.keptMap[key] = unit
             else
-                task.defer(function() pcall(function() d:Destroy() end) end)
+                task.defer(function() pcall(function() unit:Destroy() end) end)
             end
         end
     end)
@@ -3588,11 +3616,21 @@ antis:Button({
 })
 antis:Dropdown({
     Title = "Spray Mode",
-    Desc = "Normal: keep 1 Spray, delete the rest. Radius: delete all Sprays within the radius.",
+    Desc = "Normal: keep 1 per target, delete the rest. Radius: keep 1 within your radius, delete the rest.",
     Values = { "Normal", "Radius" },
     Value = "Normal",
     Callback = function(v)
         GH.spray.mode = typeof(v) == "table" and v[1] or v
+        GH.sprayStart()
+    end,
+})
+antis:Dropdown({
+    Title = "Delete Target",
+    Desc = "Spray: removes only the spray texture. Brick: removes the whole block the spray is on.",
+    Values = { "Spray", "Brick" },
+    Value = "Spray",
+    Callback = function(v)
+        GH.spray.target = typeof(v) == "table" and v[1] or v
         GH.sprayStart()
     end,
 })
