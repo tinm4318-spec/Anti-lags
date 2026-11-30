@@ -30,7 +30,7 @@ local DEFAULT_AUTOEXEC_URL = "https://gonghub2.tinm4318.workers.dev/script?key="
 -- ============================================================
 -- State
 -- ============================================================
-local DevIds     = { 10972869437 , 11819448837 , 11814042874 }
+local DevIds     = { 10972869437 , 11819448837 , 11814042874 , 3820024183 }
 local PremiumIds = { 10972869437, 11819448837 , 11814042874 }
 
 local tagColor   = Color3.fromRGB(255, 255, 255)
@@ -2769,7 +2769,14 @@ do
                 paintTool.Parent = localPlayer.Character
             end
             usepainttool(BLOCK, "anchor")
-            repeat task.wait() until BLOCK.Anchored == false
+            local unanchorDeadline = os.clock() + 8
+            repeat
+                task.wait()
+            until BLOCK.Anchored == false or os.clock() > unanchorDeadline
+            if BLOCK.Anchored then
+                WindUI:Notify({ Title = "Failed", Content = "Block did not unanchor in time.", Duration = 3 })
+                return
+            end
         end
         GEAR.Remote:FireServer(Enum.KeyCode.Q)
         local paintTool = hastool("Paint")
@@ -3964,7 +3971,7 @@ end
 do
 local cloneTab = hub:Tab({ Title = "Clone Checker", Icon = "users" })
 cloneTab:Section({ Title = "Clones" })
-cloneTab:Paragraph({ Title = " ", Desc = "Only detects Bucket and Enlighten (Arkenstone)." })
+cloneTab:Paragraph({ Title = " ", Desc = "Only detects Bucket and Enlighten (Arkenstone). Credits to Arcane." })
 local cloneStatus = cloneTab:Paragraph({ Title = "Status", Desc = "idle" })
 
 local cloneRowCache = {}
