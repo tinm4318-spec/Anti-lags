@@ -1289,7 +1289,7 @@ pcall(function()
     hub:OnDestroy(function() GH.shutdown() end)
 end)
 
-GH.tag = { text = "gong da owner", guis = {} }
+GH.tag = { text = "gong da owner", guis = {}, on = false, pending = {}, gen = 0 }
 
 function GH.tagRemove(p)
     local g = GH.tag.guis[p]
@@ -1300,11 +1300,14 @@ function GH.tagRemove(p)
 end
 
 function GH.tagApply(p)
+    GH.tag.pending[p] = (GH.tag.pending[p] or 0) + 1
+    local myGen = GH.tag.pending[p]
     GH.tagRemove(p)
     if not GH.alive or not GH.isOwnerId(p.UserId) then return end
     local char = p.Character
     local head = char and (char:FindFirstChild("Head") or char:WaitForChild("Head", 5))
-    if not head or GH.tag.guis[p] then return end
+    if not head then return end
+    if GH.tag.pending[p] ~= myGen then return end
     local gui = Instance.new("BillboardGui")
     gui.Name = "GongHubTag"
     gui.Size = UDim2.fromOffset(120, 28)
@@ -1321,10 +1324,28 @@ function GH.tagApply(p)
     label.Font = Enum.Font.Bangers
     label.TextScaled = true
     label.Parent = gui
+    if GH.tag.pending[p] ~= myGen then
+        pcall(function() gui:Destroy() end)
+        return
+    end
     GH.tag.guis[p] = gui
 end
 
+function GH.tagHealthCheck()
+    for p, gui in pairs(GH.tag.guis) do
+        local char = p.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head or gui.Adornee ~= head or not gui.Parent then
+            GH.tagApply(p)
+        end
+    end
+end
+
 function GH.tagStart()
+    if GH.tag.on then return end
+    GH.tag.on = true
+    GH.tag.gen = GH.tag.gen + 1
+    local gen = GH.tag.gen
     local function watch(p)
         if not GH.isOwnerId(p.UserId) then return end
         GH.conns["tagChar" .. p.UserId] = p.CharacterAdded:Connect(function()
@@ -1337,10 +1358,29 @@ function GH.tagStart()
     GH.conns.tagRemoving = players.PlayerRemoving:Connect(function(p)
         GH.tagRemove(p)
     end)
+    task.spawn(function()
+        while GH.tag.on and GH.tag.gen == gen and GH.alive do
+            task.wait(5)
+            if GH.tag.on and GH.tag.gen == gen then GH.tagHealthCheck() end
+        end
+    end)
 end
 
 function GH.tagStopAll()
     for p in pairs(GH.tag.guis) do GH.tagRemove(p) end
+end
+
+function GH.tagStop()
+    if not GH.tag.on then return end
+    GH.tag.on = false
+    GH.tag.gen = GH.tag.gen + 1
+    if GH.conns.tagAdded then GH.conns.tagAdded:Disconnect() GH.conns.tagAdded = nil end
+    if GH.conns.tagRemoving then GH.conns.tagRemoving:Disconnect() GH.conns.tagRemoving = nil end
+    for _, p in ipairs(players:GetPlayers()) do
+        local key = "tagChar" .. p.UserId
+        if GH.conns[key] then GH.conns[key]:Disconnect() GH.conns[key] = nil end
+    end
+    GH.tagStopAll()
 end
 
 GH.tagStart()
@@ -4389,6 +4429,8 @@ function GH.shutdown()
     pcall(GH.tagStopAll)
     if GH.rotToolShutdown then pcall(GH.rotToolShutdown) end
     if GH.cloneHighlightClear then pcall(GH.cloneHighlightClear) end
+    if GH.tag.on then pcall(GH.tagStop) end
+    if GH.premiumTag and GH.premiumTag.on then pcall(function() GH.premiumTagSet(false) end) end
     pcall(stopArkenForce)
     pcall(clearStash)
     if GH.inv and GH.inv.on() then pcall(GH.inv.disable) end
@@ -4479,6 +4521,49 @@ pcall(function()
     WindUI:SetPremiumIds(PremiumIds)
 end)
 
+GH.premiumTag = { gui = nil, on = false, charConn = nil }
+
+function GH.premiumTagApply()
+    if GH.premiumTag.gui then
+        pcall(function() GH.premiumTag.gui:Destroy() end)
+        GH.premiumTag.gui = nil
+    end
+    if not GH.premiumTag.on then return end
+    local char = localPlayer.Character
+    local head = char and (char:FindFirstChild("Head") or char:WaitForChild("Head", 5))
+    if not head or not GH.alive then return end
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "GongHubPremiumTag"
+    gui.Size = UDim2.fromOffset(140, 28)
+    gui.StudsOffset = Vector3.new(0, 4, 0)
+    gui.AlwaysOnTop = true
+    gui.Adornee = head
+    gui.Parent = coreGui
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 1
+    label.Text = "Premium"
+    label.TextColor3 = tagColor
+    label.TextStrokeTransparency = 0.4
+    label.Font = Enum.Font.Bangers
+    label.TextScaled = true
+    label.Parent = gui
+    GH.premiumTag.gui = gui
+end
+
+function GH.premiumTagSet(v)
+    GH.premiumTag.on = v
+    if v and not GH.premiumTag.charConn then
+        GH.premiumTag.charConn = localPlayer.CharacterAdded:Connect(function()
+            if GH.premiumTag.on then GH.premiumTagApply() end
+        end)
+    elseif not v and GH.premiumTag.charConn then
+        GH.premiumTag.charConn:Disconnect()
+        GH.premiumTag.charConn = nil
+    end
+    GH.premiumTagApply()
+end
+
 local premiumPremTab
 pcall(function()
     premiumPremTab = hub:PremTab({ Title = "Premium", Icon = "lucide:crown" })
@@ -4488,10 +4573,10 @@ if premiumPremTab then
     pcall(function()
         premiumPremTab:PremToggle({
             Title = "Player Tags",
-            Desc = "Show a floating tag above every player.",
+            Desc = "Shows a Premium tag above your own head.",
             Icon = "lucide:tag",
             Value = false,
-            Callback = function() end,
+            Callback = function(v) GH.premiumTagSet(v) end,
         })
     end)
 end
@@ -4519,6 +4604,19 @@ if devDevTab then
 end
 
 print("dev reached")
+if devDevTab then
+    pcall(function()
+        devDevTab:Toggle({
+            Title = "Owner Tag",
+            Desc = "Shows the floating owner tag above your head.",
+            Value = true,
+            Callback = function(v)
+                if v then GH.tagStart() else GH.tagStop() end
+            end,
+        })
+    end)
+end
+
 if devDevTab then
     pcall(function()
         devDevTab:Button({
