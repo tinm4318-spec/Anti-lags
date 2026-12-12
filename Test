@@ -267,6 +267,7 @@ local function trackTool(tool)
     local sound = tool:FindFirstChildWhichIsA("Sound", true)
     idxCounter = idxCounter + 1
     local savedMassless = handle.Massless
+    local savedCanCollide = handle.CanCollide
     safePcall(function()
         handle.Massless = true
         handle.CanCollide = false
@@ -289,11 +290,12 @@ local function trackTool(tool)
         handle = handle, sound = sound,
         alignPos = ap, att = att, targetAtt = targetAtt,
         targetPart = targetPart,
-        index = idxCounter, savedMassless = savedMassless, startTime = tick(),
+        index = idxCounter, savedMassless = savedMassless, savedCanCollide = savedCanCollide,
+        startTime = tick(),
     }
 end
 
-local function untrackAndDestroy(tool)
+local function destroyTracking(tool)
     local data = tracked[tool]
     if not data then return end
     safePcall(function()
@@ -301,15 +303,22 @@ local function untrackAndDestroy(tool)
         if data.att then data.att:Destroy() end
         if data.targetAtt then data.targetAtt:Destroy() end
         if data.targetPart then data.targetPart:Destroy() end
-        if data.handle then
-            data.handle.Massless = data.savedMassless or false
-            data.handle.CanCollide = true
-            data.handle.Anchored = false
-            data.handle.AssemblyLinearVelocity = Vector3.zero
-            data.handle.AssemblyAngularVelocity = Vector3.zero
-        end
     end)
     tracked[tool] = nil
+end
+
+local function restoreHandle(tool, data)
+    if not tool or not data then return end
+    safePcall(function()
+        local handle = tool:FindFirstChild("Handle")
+        if handle then
+            handle.Massless = data.savedMassless or false
+            handle.CanCollide = data.savedCanCollide
+            handle.Anchored = false
+            handle.AssemblyLinearVelocity = Vector3.zero
+            handle.AssemblyAngularVelocity = Vector3.zero
+        end
+    end)
 end
 
 local function setToolAnim(id)
@@ -324,6 +333,14 @@ local function setToolAnim(id)
     end
 end
 
+local function findBoomboxesIn(container, out)
+    for _, child in ipairs(container:GetDescendants()) do
+        if child:IsA("Tool") and isBoombox(child) then
+            table.insert(out, child)
+        end
+    end
+end
+
 local function stopVisualizer()
     orbiting = false
     idxCounter = 0
@@ -332,44 +349,52 @@ local function stopVisualizer()
         player.Character.Humanoid.JumpPower = 50
         workspace.CurrentCamera.CameraSubject = player.Character.Humanoid
     end
-    for tool, _ in pairs(tracked) do
-        untrackAndDestroy(tool)
-    end
-    tracked = {}
+
+    local bp = player:FindFirstChild("Backpack")
     local char = player.Character
+
+    local toRestore = {}
+    for tool, data in pairs(tracked) do
+        table.insert(toRestore, { tool = tool, data = data })
+        destroyTracking(tool)
+    end
+
     if char then
         for _, child in ipairs(char:GetChildren()) do
             if isBoombox(child) then
-                pcall(function()
-                    local handle = child:FindFirstChild("Handle")
-                    if handle then
-                        handle.Massless = false
-                        handle.CanCollide = true
-                        handle.Anchored = false
-                        handle.AssemblyLinearVelocity = Vector3.zero
-                        handle.AssemblyAngularVelocity = Vector3.zero
-                    end
-                    child.Parent = player.Backpack
-                end)
+                local handle = child:FindFirstChild("Handle")
+                local savedCC = true
+                if handle then savedCC = handle.CanCollide end
+                table.insert(toRestore, { tool = child, data = { savedMassless = false, savedCanCollide = savedCC } })
             end
         end
     end
-    local bp = player:FindFirstChild("Backpack")
-    for _, child in ipairs(workspace:GetChildren()) do
-        if isBoombox(child) then
-            pcall(function()
-                local handle = child:FindFirstChild("Handle")
-                if handle then
-                    handle.Massless = false
-                    handle.CanCollide = true
-                    handle.Anchored = false
-                    handle.AssemblyLinearVelocity = Vector3.zero
-                    handle.AssemblyAngularVelocity = Vector3.zero
-                end
-                if bp then child.Parent = bp end
-            end)
+
+    local wsBoomboxes = {}
+    findBoomboxesIn(workspace, wsBoomboxes)
+    for _, tool in ipairs(wsBoomboxes) do
+        local handle = tool:FindFirstChild("Handle")
+        local savedCC = true
+        if handle then savedCC = handle.CanCollide end
+        table.insert(toRestore, { tool = tool, data = { savedMassless = false, savedCanCollide = savedCC } })
+    end
+
+    for _, entry in ipairs(toRestore) do
+        if entry.tool and entry.tool.Parent then
+            if bp then
+                pcall(function() entry.tool.Parent = bp end)
+            end
         end
     end
+
+    task.wait()
+
+    for _, entry in ipairs(toRestore) do
+        if entry.tool and entry.tool.Parent then
+            restoreHandle(entry.tool, entry.data)
+        end
+    end
+
     if player.Character and player.Character:FindFirstChild("Humanoid") then
         if player.Character.Humanoid.RigType == Enum.HumanoidRigType.R15 then
             setToolAnim("http://www.roblox.com/asset/?id=507768375")
@@ -1033,7 +1058,7 @@ RunService.Heartbeat:Connect(function(dt)
         if tool.Parent and tool.Parent == player.Character then
             anyBoombox = true
         else
-            untrackAndDestroy(tool)
+            destroyTracking(tool)
         end
     end
     if not anyBoombox and next(tracked) ~= nil then
@@ -1190,7 +1215,7 @@ RunService.Heartbeat:Connect(function(dt)
         for tool, data in pairs(tracked) do
             local h = data.handle
             if not (h and h.Parent) then
-                untrackAndDestroy(tool)
+                destroyTracking(tool)
             else
                 safePcall(function()
                     h.Massless = true
@@ -1211,7 +1236,7 @@ RunService.Heartbeat:Connect(function(dt)
         for tool, data in pairs(tracked) do
              local h = data.handle
             if not (h and h.Parent) then
-                untrackAndDestroy(tool)
+                destroyTracking(tool)
             else
                 safePcall(function()
                     h.Massless = true
