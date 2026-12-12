@@ -59,6 +59,7 @@ local BOOM_LONG = 3.2
 local boomPitch = 1
 local boomDistortion = 0
 local boomTPos = 0
+local voidTpEnabled = false
 
 local placeId = game.PlaceId
 local gameConfigs = {
@@ -722,6 +723,9 @@ AudioReactTgl:OnChanged(function() audioVisualizerEnabled = AudioReactTgl.Value 
 
 Tabs.Visualizer:CreateSection("Controls")
 
+local VoidTpTgl = Tabs.Visualizer:CreateToggle("VoidTpTgl", {Title = "Void Tp", Default = false})
+VoidTpTgl:OnChanged(function() voidTpEnabled = VoidTpTgl.Value end)
+
 Tabs.Visualizer:CreateInput("TargetInput", {
     Title = "Target Player", Placeholder = "Username here...", Finished = false,
     Callback = function(text)
@@ -956,42 +960,74 @@ Tabs.Playlist:CreateButton{
 Tabs.Visualizer:CreateButton{
     Title = "Visualize Boombox", Callback = function()
         stopVisualizer()
+
+        local char = player.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not hum or not root then return end
+
+        local savedCF = root.CFrame
+        local savedGrav = workspace.Gravity
+
+        if voidTpEnabled then
+            root.CFrame = savedCF + Vector3.new(0, 5000, 0)
+            workspace.Gravity = 0
+            task.wait(0.2)
+
+            local bp = player:FindFirstChild("Backpack")
+            if bp then
+                for _, tool in ipairs(bp:GetChildren()) do
+                    if isBoombox(tool) then tool.Parent = char end
+                end
+            end
+
+            local timeout = tick() + 1
+            repeat
+                for _, tool in ipairs(char:GetChildren()) do
+                    if isBoombox(tool) then
+                        pcall(function() tool.Parent = workspace end)
+                    end
+                end
+                task.wait(0.05)
+            until (#char:GetChildren() == 0 and tick() > timeout) or tick() > timeout
+
+            task.wait(0.2)
+            workspace.Gravity = savedGrav
+            root.CFrame = savedCF
+            task.wait(0.15)
+        end
+
         orbiting = true
         orbitStartTime = tick()
         idxCounter = 0
         setToolAnim("rbxassetid://69")
-        local bp = player:FindFirstChild("Backpack")
-        local char = player.Character
-        if not char then return end
-        if bp then
-            for _, tool in ipairs(bp:GetChildren()) do
-                if isBoombox(tool) then tool.Parent = char end
-            end
-        end
+
         if type(activePreset) == "table" and (activePreset.r6Clone or activePreset.wheelClone) then
-            if char:FindFirstChild("Humanoid") then
-                char.Humanoid.WalkSpeed = 0
-                char.Humanoid.JumpPower = 0
-                local root = char:FindFirstChild("HumanoidRootPart")
-                if root then
-                    clonePos = root.Position + root.CFrame.LookVector * -3
-                    clonePos = Vector3.new(clonePos.X, root.Position.Y, clonePos.Z)
-                    cloneVel = Vector3.zero
-                    cloneLook = root.CFrame.LookVector
-                end
-                activeEmote = nil
-                timeIdle = 0
-                wheelRollAngle = 0
-                cloneOnGround = false
-                workspace.CurrentCamera.CameraSubject = camPart
-            end
+            hum.WalkSpeed = 0
+            hum.JumpPower = 0
+            clonePos = root.Position + root.CFrame.LookVector * -3
+            clonePos = Vector3.new(clonePos.X, root.Position.Y, clonePos.Z)
+            cloneVel = Vector3.zero
+            cloneLook = root.CFrame.LookVector
+            activeEmote = nil
+            timeIdle = 0
+            wheelRollAngle = 0
+            cloneOnGround = false
+            workspace.CurrentCamera.CameraSubject = camPart
         else
-            if char:FindFirstChild("Humanoid") then
-                workspace.CurrentCamera.CameraSubject = char.Humanoid
-            end
+            workspace.CurrentCamera.CameraSubject = hum
         end
+
+        local allBooms = {}
         for _, tool in ipairs(char:GetChildren()) do
             if isBoombox(tool) and tool:FindFirstChild("Handle") then
+                table.insert(allBooms, tool)
+            end
+        end
+        findBoomboxesIn(workspace, allBooms)
+        for _, tool in ipairs(allBooms) do
+            if tool:FindFirstChild("Handle") then
                 trackTool(tool)
             end
         end
@@ -1055,7 +1091,8 @@ RunService.Heartbeat:Connect(function(dt)
     if not orbiting or not player.Character then return end
     local anyBoombox = false
     for tool, _ in pairs(tracked) do
-        if tool.Parent and tool.Parent == player.Character then
+        local h = tracked[tool] and tracked[tool].handle
+        if h and h.Parent then
             anyBoombox = true
         else
             destroyTracking(tool)
