@@ -11,6 +11,50 @@ local antiToxic = false
 local savedStates = {}
 local watchers = {}
 local refreshTask = nil
+local knownPlayerNames = {}
+local nameConnections = {}
+
+local function registerPlayer(p)
+    knownPlayerNames[p.Name] = true
+end
+
+local function registerAllPlayers()
+    for _, p in ipairs(Players:GetPlayers()) do
+        registerPlayer(p)
+    end
+end
+
+local function attachNameWatchers()
+    for _, c in ipairs(nameConnections) do pcall(function() c:Disconnect() end) end
+    nameConnections = {}
+
+    nameConnections[#nameConnections + 1] = Players.PlayerAdded:Connect(function(p)
+        registerPlayer(p)
+    end)
+
+    nameConnections[#nameConnections + 1] = Players.PlayerRemoving:Connect(function(p)
+        knownPlayerNames[p.Name] = true
+    end)
+end
+
+local function isLikelyPlayerModel(obj)
+    if not obj:IsA("Model") then return false end
+    if knownPlayerNames[obj.Name] then return true end
+    if Players:FindFirstChild(obj.Name) then return true end
+    local hum = obj:FindFirstChildOfClass("Humanoid")
+    if hum and obj:FindFirstChild("HumanoidRootPart") then
+        return true
+    end
+    return false
+end
+
+local function isLikelyPlayerFolder(folder)
+    if not folder:IsA("Folder") then return false end
+    if knownPlayerNames[folder.Name] then return true end
+    if Players:FindFirstChild(folder.Name) then return true end
+    if #folder:GetChildren() > 0 then return true end
+    return false
+end
 
 local function saveState(inst)
     if inst:IsA("BasePart") and savedStates[inst] == nil then
@@ -42,15 +86,16 @@ end
 
 local function scanAll()
     savedStates = {}
+    registerAllPlayers()
+
     for _, obj in ipairs(Workspace:GetChildren()) do
         if obj ~= LocalPlayer.Character then
-            if obj:IsA("Model") then
-                local player = Players:FindFirstChild(obj.Name)
-                if player then disableTouch(obj) end
+            if isLikelyPlayerModel(obj) then
+                disableTouch(obj)
             elseif obj:IsA("Folder") then
                 if obj.Name == "Bricks" or obj.Name == "Clones" then
                     for _, child in ipairs(obj:GetChildren()) do
-                        if Players:FindFirstChild(child.Name) then
+                        if isLikelyPlayerFolder(child) then
                             disableTouch(child)
                         end
                     end
@@ -68,29 +113,35 @@ local function attachWatchers()
 
     watchers[#watchers + 1] = Workspace.ChildAdded:Connect(function(obj)
         if not antiToxic then return end
-        if obj:IsA("Model") then
-            if Players:FindFirstChild(obj.Name) then disableTouch(obj) end
-        elseif obj:IsA("Folder") then
-            if obj.Name == "Bricks" or obj.Name == "Clones" then
-                for _, child in ipairs(obj:GetChildren()) do
-                    if Players:FindFirstChild(child.Name) then disableTouch(child) end
+        task.defer(function()
+            if not antiToxic then return end
+            if isLikelyPlayerModel(obj) then
+                disableTouch(obj)
+            elseif obj:IsA("Folder") then
+                if obj.Name == "Bricks" or obj.Name == "Clones" then
+                    for _, child in ipairs(obj:GetChildren()) do
+                        if isLikelyPlayerFolder(child) then disableTouch(child) end
+                    end
                 end
+            elseif obj:IsA("BasePart") and obj.Name == "Ocean" then
+                disableTouch(obj)
             end
-        elseif obj:IsA("BasePart") and obj.Name == "Ocean" then
-            disableTouch(obj)
-        end
+        end)
     end)
 
     watchers[#watchers + 1] = Workspace.DescendantAdded:Connect(function(obj)
         if not antiToxic then return end
-        if obj:IsA("BasePart") then
+        if not obj:IsA("BasePart") then return end
+        task.defer(function()
+            if not antiToxic then return end
             local parent = obj.Parent
             local grandparent = parent and parent.Parent
-            if parent and parent:IsA("Model") and Players:FindFirstChild(parent.Name) then
+
+            if parent and isLikelyPlayerModel(parent) then
                 saveState(obj)
                 pcall(function() obj.CanTouch = false end)
             elseif grandparent and (grandparent.Name == "Bricks" or grandparent.Name == "Clones") then
-                if parent and Players:FindFirstChild(parent.Name) then
+                if parent and isLikelyPlayerFolder(parent) then
                     saveState(obj)
                     pcall(function() obj.CanTouch = false end)
                 end
@@ -98,6 +149,13 @@ local function attachWatchers()
                 saveState(obj)
                 pcall(function() obj.CanTouch = false end)
             end
+        end)
+    end)
+
+    watchers[#watchers + 1] = Workspace.ChildRemoved:Connect(function(obj)
+        if not antiToxic then return end
+        if obj:IsA("Model") and isLikelyPlayerModel(obj) then
+            knownPlayerNames[obj.Name] = true
         end
     end)
 end
@@ -127,12 +185,16 @@ end
 local function setAntiToxic(on)
     antiToxic = on
     if on then
+        registerAllPlayers()
+        attachNameWatchers()
         scanAll()
         attachWatchers()
         startRefresh()
     else
         for _, w in ipairs(watchers) do pcall(function() w:Disconnect() end) end
         watchers = {}
+        for _, c in ipairs(nameConnections) do pcall(function() c:Disconnect() end) end
+        nameConnections = {}
         restoreAll()
         stopRefresh()
         countLbl.Text = "disabled parts: 0"
