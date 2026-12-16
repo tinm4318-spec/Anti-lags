@@ -1,339 +1,62 @@
 local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local Workspace = game:GetService("Workspace")
-local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local old = PlayerGui:FindFirstChild("AntiToxicUI")
-if old then old:Destroy() end
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
 
-local antiToxic = false
-local savedStates = {}
-local watchers = {}
-local refreshTask = nil
-local knownPlayerNames = {}
-local nameConnections = {}
+local SPEED_MULTIPLIER = 1.5
+local BASE_OFFSET = Vector3.new(0, -1.8, 0)
+local ROTATION_ANGLE = CFrame.Angles(math.rad(85), 0, 0)
+local FORCE_MAGNITUDE = humanoid.WalkSpeed * SPEED_MULTIPLIER
+local UPWARD_FORCE = 50
 
-local function registerPlayer(p)
-    knownPlayerNames[p.Name] = true
+local bodyVelocity
+local originalHipHeight = humanoid.HipHeight
+local originalAutoRotate = humanoid.AutoRotate
+
+humanoid.HipHeight = originalHipHeight + BASE_OFFSET.Y
+humanoid.AutoRotate = false
+humanoid.PlatformStand = true
+rootPart.CFrame = rootPart.CFrame * CFrame.new(0, 100, 0) * ROTATION_ANGLE
+
+bodyVelocity = Instance.new("BodyVelocity")
+bodyVelocity.MaxForce = Vector3.new(5000, 5000, 5000)
+bodyVelocity.P = 1000
+bodyVelocity.Parent = rootPart
+
+for _, v in ipairs(ReplicatedStorage:GetDescendants()) do
+	if v:IsA("RemoteEvent") then
+		pcall(function()
+			v:FireServer()
+		end)
+	elseif v:IsA("RemoteFunction") then
+		pcall(function()
+			v:InvokeServer()
+		end)
+	end
 end
 
-local function registerAllPlayers()
-    for _, p in ipairs(Players:GetPlayers()) do
-        registerPlayer(p)
-    end
-end
-
-local function attachNameWatchers()
-    for _, c in ipairs(nameConnections) do pcall(function() c:Disconnect() end) end
-    nameConnections = {}
-
-    nameConnections[#nameConnections + 1] = Players.PlayerAdded:Connect(function(p)
-        registerPlayer(p)
-    end)
-
-    nameConnections[#nameConnections + 1] = Players.PlayerRemoving:Connect(function(p)
-        knownPlayerNames[p.Name] = true
-    end)
-end
-
-local function isLikelyPlayerModel(obj)
-    if not obj:IsA("Model") then return false end
-    if knownPlayerNames[obj.Name] then return true end
-    if Players:FindFirstChild(obj.Name) then return true end
-    local hum = obj:FindFirstChildOfClass("Humanoid")
-    if hum and obj:FindFirstChild("HumanoidRootPart") then
-        return true
-    end
-    return false
-end
-
-local function isLikelyPlayerFolder(folder)
-    if not folder:IsA("Folder") then return false end
-    if knownPlayerNames[folder.Name] then return true end
-    if Players:FindFirstChild(folder.Name) then return true end
-    if #folder:GetChildren() > 0 then return true end
-    return false
-end
-
-local function saveState(inst)
-    if inst:IsA("BasePart") and savedStates[inst] == nil then
-        savedStates[inst] = inst.CanTouch
-    end
-end
-
-local function disableTouch(inst)
-    if inst:IsA("BasePart") then
-        saveState(inst)
-        pcall(function() inst.CanTouch = false end)
-    end
-    for _, child in ipairs(inst:GetDescendants()) do
-        if child:IsA("BasePart") then
-            saveState(child)
-            pcall(function() child.CanTouch = false end)
-        end
-    end
-end
-
-local function restoreAll()
-    for inst, original in pairs(savedStates) do
-        if inst and inst.Parent then
-            pcall(function() inst.CanTouch = original end)
-        end
-    end
-    savedStates = {}
-end
-
-local function scanAll()
-    savedStates = {}
-    registerAllPlayers()
-
-    for _, obj in ipairs(Workspace:GetChildren()) do
-        if obj ~= LocalPlayer.Character then
-            if isLikelyPlayerModel(obj) then
-                disableTouch(obj)
-            elseif obj:IsA("Folder") then
-                if obj.Name == "Bricks" or obj.Name == "Clones" then
-                    for _, child in ipairs(obj:GetChildren()) do
-                        if isLikelyPlayerFolder(child) then
-                            disableTouch(child)
-                        end
-                    end
-                end
-            elseif obj:IsA("BasePart") and obj.Name == "Ocean" then
-                disableTouch(obj)
-            end
-        end
-    end
-end
-
-local function attachWatchers()
-    for _, w in ipairs(watchers) do pcall(function() w:Disconnect() end) end
-    watchers = {}
-
-    watchers[#watchers + 1] = Workspace.ChildAdded:Connect(function(obj)
-        if not antiToxic then return end
-        task.defer(function()
-            if not antiToxic then return end
-            if isLikelyPlayerModel(obj) then
-                disableTouch(obj)
-            elseif obj:IsA("Folder") then
-                if obj.Name == "Bricks" or obj.Name == "Clones" then
-                    for _, child in ipairs(obj:GetChildren()) do
-                        if isLikelyPlayerFolder(child) then disableTouch(child) end
-                    end
-                end
-            elseif obj:IsA("BasePart") and obj.Name == "Ocean" then
-                disableTouch(obj)
-            end
-        end)
-    end)
-
-    watchers[#watchers + 1] = Workspace.DescendantAdded:Connect(function(obj)
-        if not antiToxic then return end
-        if not obj:IsA("BasePart") then return end
-        task.defer(function()
-            if not antiToxic then return end
-            local parent = obj.Parent
-            local grandparent = parent and parent.Parent
-
-            if parent and isLikelyPlayerModel(parent) then
-                saveState(obj)
-                pcall(function() obj.CanTouch = false end)
-            elseif grandparent and (grandparent.Name == "Bricks" or grandparent.Name == "Clones") then
-                if parent and isLikelyPlayerFolder(parent) then
-                    saveState(obj)
-                    pcall(function() obj.CanTouch = false end)
-                end
-            elseif obj.Name == "Ocean" then
-                saveState(obj)
-                pcall(function() obj.CanTouch = false end)
-            end
-        end)
-    end)
-
-    watchers[#watchers + 1] = Workspace.ChildRemoved:Connect(function(obj)
-        if not antiToxic then return end
-        if obj:IsA("Model") and isLikelyPlayerModel(obj) then
-            knownPlayerNames[obj.Name] = true
-        end
-    end)
-end
-
-local function startRefresh()
-    if refreshTask then return end
-    refreshTask = task.spawn(function()
-        while antiToxic and gui.Parent do
-            task.wait(1)
-            if antiToxic then
-                local count = 0
-                for _ in pairs(savedStates) do count = count + 1 end
-                countLbl.Text = "disabled parts: " .. count
-            end
-        end
-        refreshTask = nil
-    end)
-end
-
-local function stopRefresh()
-    if refreshTask then
-        task.cancel(refreshTask)
-        refreshTask = nil
-    end
-end
-
-local function setAntiToxic(on)
-    antiToxic = on
-    if on then
-        registerAllPlayers()
-        attachNameWatchers()
-        scanAll()
-        attachWatchers()
-        startRefresh()
-    else
-        for _, w in ipairs(watchers) do pcall(function() w:Disconnect() end) end
-        watchers = {}
-        for _, c in ipairs(nameConnections) do pcall(function() c:Disconnect() end) end
-        nameConnections = {}
-        restoreAll()
-        stopRefresh()
-        countLbl.Text = "disabled parts: 0"
-    end
-end
-
--- ============ GUI ============
-local gui = Instance.new("ScreenGui")
-gui.Name = "AntiToxicUI"
-gui.ResetOnSpawn = false
-gui.DisplayOrder = 999999
-gui.IgnoreGuiInset = true
-gui.Parent = PlayerGui
-
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 260, 0, 140)
-main.Position = UDim2.new(0.5, -130, 0.5, -70)
-main.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
-main.BorderSizePixel = 0
-main.Active = true
-main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 6)
-local stroke = Instance.new("UIStroke", main)
-stroke.Color = Color3.fromRGB(0, 124, 255)
-stroke.Thickness = 1
-
-local bar = Instance.new("Frame")
-bar.Size = UDim2.new(1, 0, 0, 32)
-bar.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
-bar.BorderSizePixel = 0
-bar.Parent = main
-Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 6)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -50, 1, 0)
-title.Position = UDim2.new(0, 10, 0, 0)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.Code
-title.Text = "ANTI-TOXIC"
-title.TextColor3 = Color3.fromRGB(232, 232, 232)
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = bar
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 40, 0, 24)
-closeBtn.Position = UDim2.new(1, -46, 0, 4)
-closeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
-closeBtn.Font = Enum.Font.Code
-closeBtn.Text = "X"
-closeBtn.TextColor3 = Color3.fromRGB(232, 232, 232)
-closeBtn.TextSize = 12
-closeBtn.BorderSizePixel = 0
-closeBtn.Parent = bar
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
-closeBtn.MouseButton1Click:Connect(function() gui.Enabled = false end)
-
-local drag, ds, sp
-bar.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1
-    or i.UserInputType == Enum.UserInputType.Touch then
-        drag, ds, sp = true, i.Position, main.Position
-    end
-end)
-UserInputService.InputChanged:Connect(function(i)
-    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement
-    or i.UserInputType == Enum.UserInputType.Touch) then
-        local d = i.Position - ds
-        main.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
-    end
-end)
-UserInputService.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1
-    or i.UserInputType == Enum.UserInputType.Touch then drag = false end
+RunService.Heartbeat:Connect(function()
+	if bodyVelocity and rootPart then
+		local lookVector = workspace.CurrentCamera.CFrame.LookVector
+		local horizontalLook = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
+		bodyVelocity.Velocity = (horizontalLook * FORCE_MAGNITUDE) + Vector3.new(0, UPWARD_FORCE, 0)
+		rootPart.CFrame = CFrame.new(rootPart.Position, rootPart.Position + horizontalLook) * ROTATION_ANGLE
+	end
 end)
 
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -16, 1, -44)
-body.Position = UDim2.new(0, 8, 0, 38)
-body.BackgroundTransparency = 1
-body.Parent = main
-
-local layout = Instance.new("UIListLayout")
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Padding = UDim.new(0, 6)
-layout.Parent = body
-
-local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, 0, 0, 20)
-status.BackgroundTransparency = 1
-status.Font = Enum.Font.Code
-status.Text = "off"
-status.TextColor3 = Color3.fromRGB(130, 130, 130)
-status.TextSize = 12
-status.TextXAlignment = Enum.TextXAlignment.Left
-status.LayoutOrder = 1
-status.Parent = body
-
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(1, 0, 0, 44)
-toggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-toggleBtn.BorderSizePixel = 0
-toggleBtn.Font = Enum.Font.Code
-toggleBtn.Text = "ENABLE ANTI-TOXIC"
-toggleBtn.TextColor3 = Color3.fromRGB(232, 232, 232)
-toggleBtn.TextSize = 13
-toggleBtn.LayoutOrder = 2
-toggleBtn.Parent = body
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 4)
-
-local countLbl = Instance.new("TextLabel")
-countLbl.Size = UDim2.new(1, 0, 0, 18)
-countLbl.BackgroundTransparency = 1
-countLbl.Font = Enum.Font.Code
-countLbl.Text = "disabled parts: 0"
-countLbl.TextColor3 = Color3.fromRGB(130, 130, 130)
-countLbl.TextSize = 11
-countLbl.TextXAlignment = Enum.TextXAlignment.Left
-countLbl.LayoutOrder = 3
-countLbl.Parent = body
-
-toggleBtn.MouseButton1Click:Connect(function()
-    setAntiToxic(not antiToxic)
-    if antiToxic then
-        toggleBtn.Text = "DISABLE ANTI-TOXIC"
-        toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 124, 255)
-        status.Text = "active"
-        status.TextColor3 = Color3.fromRGB(0, 190, 100)
-    else
-        toggleBtn.Text = "ENABLE ANTI-TOXIC"
-        toggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-        status.Text = "off"
-        status.TextColor3 = Color3.fromRGB(130, 130, 130)
-    end
-end)
-
-UserInputService.InputBegan:Connect(function(input, processed)
-    if processed then return end
-    if input.KeyCode == Enum.KeyCode.RightShift then
-        gui.Enabled = not gui.Enabled
-    end
+player.CharacterAdded:Connect(function(newCharacter)
+	character = newCharacter
+	humanoid = character:WaitForChild("Humanoid")
+	rootPart = character:WaitForChild("HumanoidRootPart")
+	originalHipHeight = humanoid.HipHeight
+	originalAutoRotate = humanoid.AutoRotate
+	
+	if bodyVelocity then
+		bodyVelocity:Destroy()
+		bodyVelocity = nil
+	end
 end)
