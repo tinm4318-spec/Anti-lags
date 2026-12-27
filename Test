@@ -1,396 +1,487 @@
-local gui = script:FindFirstAncestorWhichIsA("ScreenGui")
-gui.Enabled = false
-local tool = Instance.new("Tool")
-tool.Name = "Rotation Tool"
-tool.RequiresHandle = false
-tool.Parent = game:GetService("Players").LocalPlayer.Backpack
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+local TextChatService = game:GetService("TextChatService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
-tool.Equipped:Connect(function()
-	gui.Enabled = true
-end)
-local axisframe = gui.Frame.XYZ
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
+local old = PlayerGui:FindFirstChild("RotationToolGui")
+if old then old:Destroy() end
+local oldTool = LocalPlayer.Backpack:FindFirstChild("Rotation Tool")
+if oldTool then oldTool:Destroy() end
+if LocalPlayer.Character then
+    local ct = LocalPlayer.Character:FindFirstChild("Rotation Tool")
+    if ct then ct:Destroy() end
+end
 
-
-local arcHandles = Instance.new("ArcHandles")
-arcHandles.Parent = game:GetService("CoreGui")
-
-local selectionBox = Instance.new("SelectionBox")
-selectionBox.LineThickness = 0.05
-selectionBox.SurfaceTransparency = 1
-selectionBox.Color3 = Color3.fromRGB(255, 255, 255)
-selectionBox.Parent = game:GetService("CoreGui")
+local snapAngle = 15
 
 local selectedPart = nil
 local ghostPart = nil
 local handlePart = nil
 local dragStartCFrame = nil
-local snapAngle = 15
-local playerMouse = game:GetService("Players").LocalPlayer:GetMouse()
+local playerMouse = LocalPlayer:GetMouse()
+local gui = nil
+local axisframe = nil
+local selectionBox = nil
+local arcHandles = nil
 
-local function clearSelection()
-	if ghostPart then ghostPart:Destroy() end
-	if handlePart then handlePart:Destroy() end
-	ghostPart = nil
-	handlePart = nil
-	selectionBox.Adornee = nil
-	arcHandles.Adornee = nil
-	selectedPart = nil
-	dragStartCFrame = nil
+local function notify(message, duration, title)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = title or "Rotation Tool",
+            Text = message,
+            Duration = duration or 5,
+        })
+    end)
 end
 
-tool.Unequipped:Connect(function()
-	gui.Enabled = false
-	clearSelection()
-end)
+local function chat(message)
+    pcall(function()
+        local channels = TextChatService:FindFirstChild("TextChannels")
+        if channels then
+            local general = channels:FindFirstChild("RBXGeneral")
+            if general then general:SendAsync(message) return end
+        end
+        local chatEvents = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+        if chatEvents then
+            local sayMessage = chatEvents:FindFirstChild("SayMessageRequest")
+            if sayMessage then sayMessage:FireServer(message, "All") end
+        end
+    end)
+end
+
+local function hastool(name)
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    return (char and char:FindFirstChild(name)) or (bp and bp:FindFirstChild(name))
+end
+
+local function equiptool(name, equip)
+    if not name then return false end
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if equip then
+        if char and char:FindFirstChild(name) then return false end
+        local item = bp and bp:FindFirstChild(name)
+        if not item then return false end
+        item.Parent = char
+        return true
+    else
+        if not char then return false end
+        local item = char:FindFirstChild(name)
+        if not item then return false end
+        item.Parent = bp
+        return true
+    end
+end
+
+local function refreshtool(name)
+    if not name then return false end
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if not char or not bp then return false end
+    if char:FindFirstChild(name) then return false end
+    local t = bp:FindFirstChild(name)
+    if not t then return false end
+    t.Parent = char
+    while t.Parent == char do
+        t.Parent = bp
+        task.wait()
+    end
+    return true
+end
+
+local function gethrppos()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    return hrp and hrp.Position or Vector3.zero
+end
+
+local function usepainttool(block, material)
+    refreshtool("Paint")
+    local paint = hastool("Paint")
+    local event = paint and paint:FindFirstChild("Script") and paint.Script:FindFirstChild("Event")
+    if not event then
+        notify("Failed to find Paint Tool Event.")
+        return
+    end
+    pcall(function()
+        event:FireServer(block, nil, gethrppos(), "material", nil, material, "")
+    end)
+end
+
+local function clearSelection()
+    if ghostPart then ghostPart:Destroy() end
+    if handlePart then handlePart:Destroy() end
+    ghostPart = nil
+    handlePart = nil
+    if selectionBox then selectionBox.Adornee = nil end
+    if arcHandles then arcHandles.Adornee = nil end
+    selectedPart = nil
+    dragStartCFrame = nil
+end
+
+local function rotateblock(part, targetCFrame)
+    if part.Anchored then
+        notify("Failed to rotate block. Block not unanchored.", 3, "Failed")
+        return
+    end
+    part.CanCollide = false
+    local power = 999999
+    local hoverpos = Instance.new("BodyPosition")
+    local hovergyr = Instance.new("BodyGyro")
+    hoverpos.MaxForce = Vector3.new(power, power, power)
+    hoverpos.P = power
+    hoverpos.D = 2500
+    hovergyr.MaxTorque = Vector3.new(power, power, power)
+    hovergyr.P = power
+    hovergyr.D = 6200
+    hoverpos.Position = targetCFrame.Position
+    hovergyr.CFrame = targetCFrame
+    hoverpos.Parent = part
+    hovergyr.Parent = part
+    repeat task.wait() until part.ReceiveAge == 0
+    part.CFrame = targetCFrame
+    coroutine.wrap(function()
+        task.wait(1)
+        hoverpos:Destroy()
+        hovergyr:Destroy()
+    end)()
+    task.wait(0.3)
+    usepainttool(part, "anchor")
+    task.wait(0.3)
+    part.CanCollide = true
+end
+
+local function applyTextBoxRotation()
+    if not ghostPart or not selectedPart or not axisframe then return end
+    local rx = math.rad(tonumber(axisframe.X.TextBox.Text) or 0)
+    local ry = math.rad(tonumber(axisframe.Y.TextBox.Text) or 0)
+    local rz = math.rad(tonumber(axisframe.Z.TextBox.Text) or 0)
+    local newCFrame = CFrame.new(ghostPart.Position) * CFrame.Angles(rx, ry, rz)
+    ghostPart.CFrame = newCFrame
+    handlePart.CFrame = newCFrame
+    local frx, fry, frz = newCFrame:ToEulerAnglesXYZ()
+    axisframe.X.TextBox.Text = tostring(math.round(math.deg(frx)))
+    axisframe.Y.TextBox.Text = tostring(math.round(math.deg(fry)))
+    axisframe.Z.TextBox.Text = tostring(math.round(math.deg(frz)))
+end
+
+local function createGui()
+    gui = Instance.new("ScreenGui")
+    gui.Name = "RotationToolGui"
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 999
+    gui.IgnoreGuiInset = true
+    gui.Enabled = false
+    gui.Parent = PlayerGui
+
+    local main = Instance.new("Frame")
+    main.Name = "Frame"
+    main.Size = UDim2.new(0, 440, 0, 210)
+    main.Position = UDim2.new(0.5, -220, 0.5, -105)
+    main.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    main.BorderSizePixel = 0
+    main.Active = true
+    main.ClipsDescendants = true
+    main.Parent = gui
+    Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+    local dragging, dragStart, startPos
+    main.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = main.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            main.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + d.X,
+                startPos.Y.Scale, startPos.Y.Offset + d.Y
+            )
+        end
+    end)
+
+    local titleBar = Instance.new("TextLabel")
+    titleBar.Size = UDim2.new(1, 0, 0, 32)
+    titleBar.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+    titleBar.BorderSizePixel = 0
+    titleBar.Text = "   Rotation Tool"
+    titleBar.TextXAlignment = Enum.TextXAlignment.Left
+    titleBar.TextColor3 = Color3.fromRGB(255, 255, 255)
+    titleBar.Font = Enum.Font.GothamBold
+    titleBar.TextSize = 15
+    titleBar.Parent = main
+
+    local xyz = Instance.new("Frame")
+    xyz.Name = "XYZ"
+    xyz.Size = UDim2.new(1, -20, 0, 90)
+    xyz.Position = UDim2.new(0, 10, 0, 42)
+    xyz.BackgroundTransparency = 1
+    xyz.Parent = main
+
+    local xyzL = Instance.new("UIListLayout")
+    xyzL.FillDirection = Enum.FillDirection.Horizontal
+    xyzL.Padding = UDim.new(0, 10)
+    xyzL.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    xyzL.SortOrder = Enum.SortOrder.LayoutOrder
+    xyzL.Parent = xyz
+
+    for i, name in ipairs({ "X", "Y", "Z" }) do
+        local axis = Instance.new("Frame")
+        axis.Name = name
+        axis.Size = UDim2.new(0, 130, 1, 0)
+        axis.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+        axis.BorderSizePixel = 0
+        axis.LayoutOrder = i
+        axis.Parent = xyz
+        Instance.new("UICorner", axis).CornerRadius = UDim.new(0, 6)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(0, 28, 1, 0)
+        lbl.Position = UDim2.new(0, 8, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = name
+        lbl.TextColor3 = Color3.fromRGB(180, 200, 255)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 18
+        lbl.Parent = axis
+
+        local box = Instance.new("TextBox")
+        box.Name = "TextBox"
+        box.Size = UDim2.new(1, -46, 1, -16)
+        box.Position = UDim2.new(0, 38, 0, 8)
+        box.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+        box.BorderSizePixel = 0
+        box.TextColor3 = Color3.fromRGB(255, 255, 255)
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 16
+        box.Text = "0"
+        box.ClearTextOnFocus = false
+        box.PlaceholderText = "0"
+        box.Parent = axis
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+    end
+
+    local buttons = Instance.new("Frame")
+    buttons.Name = "Buttons"
+    buttons.Size = UDim2.new(1, -20, 0, 46)
+    buttons.Position = UDim2.new(0, 10, 1, -56)
+    buttons.BackgroundTransparency = 1
+    buttons.Parent = main
+
+    local bL = Instance.new("UIListLayout")
+    bL.FillDirection = Enum.FillDirection.Horizontal
+    bL.Padding = UDim.new(0, 10)
+    bL.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    bL.SortOrder = Enum.SortOrder.LayoutOrder
+    bL.Parent = buttons
+
+    local confirmBtn = Instance.new("TextButton")
+    confirmBtn.Name = "Confirm"
+    confirmBtn.Size = UDim2.new(0.5, -5, 1, 0)
+    confirmBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
+    confirmBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    confirmBtn.Font = Enum.Font.GothamBold
+    confirmBtn.TextSize = 15
+    confirmBtn.Text = "Confirm Rotation"
+    confirmBtn.BorderSizePixel = 0
+    confirmBtn.LayoutOrder = 1
+    confirmBtn.Parent = buttons
+    Instance.new("UICorner", confirmBtn).CornerRadius = UDim.new(0, 6)
+
+    local gearBtn = Instance.new("TextButton")
+    gearBtn.Name = "Gear"
+    gearBtn.Size = UDim2.new(0.5, -5, 1, 0)
+    gearBtn.BackgroundColor3 = Color3.fromRGB(60, 90, 200)
+    gearBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    gearBtn.Font = Enum.Font.GothamBold
+    gearBtn.TextSize = 15
+    gearBtn.Text = "Get Gear"
+    gearBtn.BorderSizePixel = 0
+    gearBtn.LayoutOrder = 2
+    gearBtn.Parent = buttons
+    Instance.new("UICorner", gearBtn).CornerRadius = UDim.new(0, 6)
+
+    axisframe = xyz
+    return main, confirmBtn, gearBtn
+end
+
+local main, confirmBtn, gearBtn = createGui()
+
+arcHandles = Instance.new("ArcHandles")
+arcHandles.Axes = Axes.new(Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z)
+arcHandles.Parent = PlayerGui
+
+selectionBox = Instance.new("SelectionBox")
+selectionBox.LineThickness = 0.05
+selectionBox.SurfaceTransparency = 1
+selectionBox.Color3 = Color3.fromRGB(255, 255, 255)
+selectionBox.Parent = PlayerGui
 
 playerMouse.Button1Down:Connect(function()
-	if not gui.Enabled then return end
-	local hitPart = playerMouse.Target
-	if hitPart and hitPart:IsDescendantOf(workspace.Bricks) and selectedPart ~= hitPart then
-		clearSelection()
-		selectedPart = hitPart
+    if not gui.Enabled then return end
+    local hitPart = playerMouse.Target
+    if hitPart and hitPart:IsDescendantOf(Workspace.Bricks) and selectedPart ~= hitPart then
+        clearSelection()
+        selectedPart = hitPart
 
-		ghostPart = selectedPart:Clone()
-		ghostPart.Size = ghostPart.Size + Vector3.new(0.01, 0.01, 0.01)
-		ghostPart.Transparency = 0.5
-		ghostPart.Anchored = true
-		ghostPart.CanCollide = false
-		ghostPart.Parent = workspace
+        ghostPart = selectedPart:Clone()
+        ghostPart.Size = ghostPart.Size + Vector3.new(0.01, 0.01, 0.01)
+        ghostPart.Transparency = 0.5
+        ghostPart.Anchored = true
+        ghostPart.CanCollide = false
+        ghostPart.Parent = Workspace
 
-		handlePart = selectedPart:Clone()
-		handlePart.Size = selectedPart.Size + Vector3.new(0.01, 0.01, 0.01)
-		handlePart.Transparency = 1
-		handlePart.Anchored = true
-		handlePart.CanCollide = false
-		handlePart.Parent = workspace
+        handlePart = selectedPart:Clone()
+        handlePart.Size = selectedPart.Size + Vector3.new(0.01, 0.01, 0.01)
+        handlePart.Transparency = 1
+        handlePart.Anchored = true
+        handlePart.CanCollide = false
+        handlePart.Parent = Workspace
 
-		selectionBox.Adornee = ghostPart
-		arcHandles.Adornee = handlePart
-		
-		local rx, ry, rz = selectedPart.CFrame:ToEulerAnglesXYZ()
-		axisframe.X.TextBox.Text = tostring(math.round(math.deg(rx)))
-		axisframe.Y.TextBox.Text = tostring(math.round(math.deg(ry)))
-		axisframe.Z.TextBox.Text = tostring(math.round(math.deg(rz)))
-	end
+        selectionBox.Adornee = ghostPart
+        arcHandles.Adornee = handlePart
+
+        local rx, ry, rz = selectedPart.CFrame:ToEulerAnglesXYZ()
+        axisframe.X.TextBox.Text = tostring(math.round(math.deg(rx)))
+        axisframe.Y.TextBox.Text = tostring(math.round(math.deg(ry)))
+        axisframe.Z.TextBox.Text = tostring(math.round(math.deg(rz)))
+    end
 end)
 
 arcHandles.MouseButton1Down:Connect(function(axis)
-	if not handlePart then return end
-	dragStartCFrame = handlePart.CFrame
-	arcHandles.Axes = Axes.new(axis)
+    if not handlePart then return end
+    dragStartCFrame = handlePart.CFrame
+    arcHandles.Axes = Axes.new(axis)
 end)
 
 arcHandles.MouseDrag:Connect(function(axis, relativeAngle)
-	if not ghostPart or not dragStartCFrame then return end
-	local snapped = math.rad(math.round(math.deg(relativeAngle) / snapAngle) * snapAngle)
-	local rx, ry, rz = 0, 0, 0
-	if axis == Enum.Axis.X then rx = snapped
-	elseif axis == Enum.Axis.Y then ry = snapped
-	elseif axis == Enum.Axis.Z then rz = snapped end
-	local newCFrame = dragStartCFrame * CFrame.Angles(rx, ry, rz)
-	ghostPart.CFrame = newCFrame
-	handlePart.CFrame = newCFrame
-	local rx2, ry2, rz2 = newCFrame:ToEulerAnglesXYZ()
-	axisframe.X.TextBox.Text = tostring(math.round(math.deg(rx2)))
-	axisframe.Y.TextBox.Text = tostring(math.round(math.deg(ry2)))
-	axisframe.Z.TextBox.Text = tostring(math.round(math.deg(rz2)))
+    if not ghostPart or not dragStartCFrame then return end
+    local snapped = math.rad(math.round(math.deg(relativeAngle) / snapAngle) * snapAngle)
+    local rx, ry, rz = 0, 0, 0
+    if axis == Enum.Axis.X then rx = snapped
+    elseif axis == Enum.Axis.Y then ry = snapped
+    elseif axis == Enum.Axis.Z then rz = snapped end
+    local newCFrame = dragStartCFrame * CFrame.Angles(rx, ry, rz)
+    ghostPart.CFrame = newCFrame
+    handlePart.CFrame = newCFrame
+    local rx2, ry2, rz2 = newCFrame:ToEulerAnglesXYZ()
+    axisframe.X.TextBox.Text = tostring(math.round(math.deg(rx2)))
+    axisframe.Y.TextBox.Text = tostring(math.round(math.deg(ry2)))
+    axisframe.Z.TextBox.Text = tostring(math.round(math.deg(rz2)))
 end)
 
 arcHandles.MouseButton1Up:Connect(function()
-	arcHandles.Axes = Axes.new(Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z)
+    arcHandles.Axes = Axes.new(Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z)
 end)
-local function applyTextBoxRotation()
-	if not ghostPart or not selectedPart then return end
-	local rx = math.rad(tonumber(axisframe.X.TextBox.Text) or 0)
-	local ry = math.rad(tonumber(axisframe.Y.TextBox.Text) or 0)
-	local rz = math.rad(tonumber(axisframe.Z.TextBox.Text) or 0)
-	local newCFrame = CFrame.new(ghostPart.Position) * CFrame.Angles(rx, ry, rz)
-	ghostPart.CFrame = newCFrame
-	handlePart.CFrame = newCFrame
-	local frx, fry, frz = newCFrame:ToEulerAnglesXYZ()
-	axisframe.X.TextBox.Text = tostring(math.round(math.deg(frx)))
-	axisframe.Y.TextBox.Text = tostring(math.round(math.deg(fry)))
-	axisframe.Z.TextBox.Text = tostring(math.round(math.deg(frz)))
-end
 
 for _, axisname in ipairs({"X", "Y", "Z"}) do
-	axisframe[axisname].TextBox.FocusLost:Connect(function()
-		local num = tonumber(axisframe[axisname].TextBox.Text)
-		if num then
-			axisframe[axisname].TextBox.Text = tostring(math.round(num) % 360)
-		else
-			axisframe[axisname].TextBox.Text = "0"
-		end
-		applyTextBoxRotation()
-	end)
+    axisframe[axisname].TextBox.FocusLost:Connect(function()
+        local num = tonumber(axisframe[axisname].TextBox.Text)
+        if num then
+            axisframe[axisname].TextBox.Text = tostring(math.round(num) % 360)
+        else
+            axisframe[axisname].TextBox.Text = "0"
+        end
+        applyTextBoxRotation()
+    end)
 end
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-local function chat(message)
-	pcall(function()
-		local channels = game:GetService("TextChatService"):WaitForChild("TextChannels", 2)
-		if channels then
-			local general = channels:FindFirstChild("RBXGeneral")
-			if general then general:SendAsync(message) return end
-		end
-		local chatEvents = game:GetService("ReplicatedStorage"):WaitForChild("DefaultChatSystemChatEvents", 2)
-		if chatEvents then
-			local sayMessage = chatEvents:WaitForChild("SayMessageRequest", 2)
-			if sayMessage then sayMessage:FireServer(message, "All") end
-		end
-	end)
-end
-
-
-local function refreshtool(tool)
-	local Players = game:GetService("Players")
-	local LocalPlayer = Players.LocalPlayer
-	if not tool then return false end
-	if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild(tool) then
-		return false
-	end
-	local tool = LocalPlayer.Backpack:FindFirstChild(tool)
-	if not tool then
-		return false
-	end
-	tool.Parent = LocalPlayer.Character
-	while tool.Parent == LocalPlayer.Character do
-		tool.Parent = LocalPlayer.Backpack
-		task.wait()
-	end
-	return true
-end
-
-local function equiptool(tool, equip)
-	local Players = game:GetService("Players")
-	local LocalPlayer = Players.LocalPlayer
-	if not tool then return false end
-
-	if equip then
-		if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild(tool) then
-			return false
-		end
-		local item = LocalPlayer.Backpack:FindFirstChild(tool)
-		if not item then return false end
-		item.Parent = LocalPlayer.Character
-		return true
-	else
-		if not LocalPlayer.Character then return false end
-		local item = LocalPlayer.Character:FindFirstChild(tool)
-		if not item then return false end
-		item.Parent = LocalPlayer.Backpack
-		return true
-	end
-end
-
-
-local function gethrppos()
-	return game:GetService("Players").LocalPlayer.Character.HumanoidRootPart.Position
-end
-
-
-
-
-local Character = game:GetService("Players").LocalPlayer.Character
-local Backpack = game:GetService("Players").LocalPlayer.Backpack
-
-
-
-
-
-
-local confirm = gui.Frame.Buttons.Confirm
-
-
-local function notify(message, duration, title)
-	game:GetService("StarterGui"):SetCore("SendNotification", {
-		Title = title or "Rotation Tool",
-		Text = message,
-		Duration = duration or 5,
-	})
-end
-
-
-
-
-local function hastool(name)
-	return (Character and Character:FindFirstChild(name)) or Backpack:FindFirstChild(name)
-end
-
-
-local function usepainttool(block, material)
-	refreshtool("Paint")
-	local event = hastool("Paint") and hastool("Paint").Script.Event
-	if not event then
-		notify("Failed to find Paint Tool Event.")
-		return end
-	event:FireServer(block, nil, gethrppos(), "material", nil, material, "")
-end
-
-
-
-
-local function rotateblock(part, targetCFrame)
-	if part.Anchored then
-		notify("Failed to rotate block. Block not unanchored.", 3, "Failed")
-		return end
-	part.CanCollide = false
-	local power = 999999
-	local cframe = targetCFrame
-	local hoverpos = Instance.new("BodyPosition")
-	local hovergyr = Instance.new("BodyGyro")
-	hoverpos.MaxForce = Vector3.new(power, power, power)
-	hoverpos.P = power
-	hoverpos.D = 2500
-	hovergyr.MaxTorque = Vector3.new(power, power, power)
-	hovergyr.P = power
-	hovergyr.D = 6200
-	hoverpos.Position = cframe.Position
-	hovergyr.CFrame = cframe
-	hoverpos.Parent = part
-	hovergyr.Parent = part
-	repeat task.wait() until part.ReceiveAge == 0
-	part.CFrame = cframe
-	coroutine.wrap(function()
-		task.wait(1)
-		hoverpos:Destroy()
-		hovergyr:Destroy()
-	end)()
-	task.wait(0.3)
-	usepainttool(part, "anchor")
-	task.wait(0.3)
-	part.CanCollide = true
-end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-confirm.MouseButton1Click:Connect(function()
-	local BLOCK = selectedPart
-	local GEAR = hastool("DaggerOfShatteredDimensions")
-	
-	-- checks before starting
-	if not BLOCK then
-		notify("No block selected.", 3, "Failed") return
-	end
-	if (BLOCK.Position - gethrppos()).Magnitude > 30 then
-		notify("Too far away from the block.", 3, "Failed") return
-	end
-	if not hastool("Paint") then
-		notify("Paint tool not found.", 3, "Failed") return
-	end
-	if not GEAR then
-		notify("Dagger gear not found.", 3, "Failed")
-	end
-	if not GEAR.Handle.Particle.Flare.Enabled then
-		notify("Dagger gear is on cooldown.", 3, "Failed") return
-	end
-	-- end
-	
-	local targetCFrame = ghostPart.CFrame
-	clearSelection()
-	notify("Sit back and relax.", 3, "Starting process...")
-	
-	if BLOCK.Anchored then
-		equiptool("Paint", true)
-		usepainttool(BLOCK, "anchor")
-		repeat task.wait() until BLOCK.Anchored == false
-	end
-	GEAR.Remote:FireServer(Enum.KeyCode.Q)
-	equiptool("Paint", true)
-	task.wait(2)
-	usepainttool(BLOCK, "collide")
-	task.wait(0.3)
-	usepainttool(BLOCK, "collide")
-	task.wait(0.3)
-	equiptool("Paint", false)
-	if game.Workspace.Part.TimeStop then
-		repeat task.wait() until not game.Workspace:FindFirstChild("Part") or not game.Workspace:FindFirstChild("Part"):FindFirstChild("TouchInterest")
-	else
-		notify("Failed to complete rotation.", 3, "Failed") return
-	end
-	rotateblock(BLOCK, targetCFrame)
-	notify("Rotation complete.", 3, "Success")
+confirmBtn.MouseButton1Click:Connect(function()
+    local BLOCK = selectedPart
+    local GEAR = hastool("DaggerOfShatteredDimensions")
+
+    if not BLOCK then
+        notify("No block selected.", 3, "Failed") return
+    end
+    if (BLOCK.Position - gethrppos()).Magnitude > 30 then
+        notify("Too far away from the block.", 3, "Failed") return
+    end
+    if not hastool("Paint") then
+        notify("Paint tool not found.", 3, "Failed") return
+    end
+    if not GEAR then
+        notify("Dagger gear not found.", 3, "Failed") return
+    end
+    if not GEAR.Handle.Particle.Flare.Enabled then
+        notify("Dagger gear is on cooldown.", 3, "Failed") return
+    end
+
+    local targetCFrame = ghostPart.CFrame
+    clearSelection()
+    notify("Sit back and relax.", 3, "Starting process...")
+
+    if BLOCK.Anchored then
+        equiptool("Paint", true)
+        usepainttool(BLOCK, "anchor")
+        repeat task.wait() until BLOCK.Anchored == false
+    end
+    GEAR.Remote:FireServer(Enum.KeyCode.Q)
+    equiptool("Paint", true)
+    task.wait(2)
+    usepainttool(BLOCK, "collide")
+    task.wait(0.3)
+    usepainttool(BLOCK, "collide")
+    task.wait(0.3)
+    equiptool("Paint", false)
+    if Workspace.Part and Workspace.Part:FindFirstChild("TouchInterest") then
+        repeat task.wait() until not Workspace:FindFirstChild("Part")
+            or not Workspace.Part:FindFirstChild("TouchInterest")
+    else
+        notify("Failed to complete rotation.", 3, "Failed") return
+    end
+    rotateblock(BLOCK, targetCFrame)
+    notify("Rotation complete.", 3, "Success")
 end)
 
+gearBtn.MouseButton1Click:Connect(function()
+    if LocalPlayer.Team and LocalPlayer.Team.Name == "Chosen" then
+        chat(";gear 71037101")
+    elseif hastool("The Arkenstone") then
+        equiptool("The Arkenstone", true)
+        chat(";gear 71037101")
+    else
+        pcall(function() setclipboard("71037101") end)
+        notify("Enlighten not found, gear ID copied to clipboard", 3, "Gear")
+    end
+end)
 
+local tool = Instance.new("Tool")
+tool.Name = "Rotation Tool"
+tool.RequiresHandle = false
+tool.CanBeDropped = false
+tool.Parent = LocalPlayer.Backpack
 
+tool.Equipped:Connect(function()
+    gui.Enabled = true
+end)
 
+tool.Unequipped:Connect(function()
+    gui.Enabled = false
+    clearSelection()
+end)
 
-
-
-
-
-
-
-local getgear = gui.Frame.Buttons.Gear
-getgear.MouseButton1Click:Connect(function()
-	local LocalPlayer = game:GetService("Players").LocalPlayer
-	if LocalPlayer.Team == "Chosen" then
-		chat(";gear 71037101")
-	elseif hastool("The Arkenstone") then
-		equiptool("The Arkenstone", true)
-		chat(";gear 71037101")
-	else
-		setclipboard("71037101")
-		notify("Enlighten not found, gear ID copied to clipboard", 3, "Gear")
-	end
-	return
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if bp and not bp:FindFirstChild("Rotation Tool") then
+        local t = tool:Clone()
+        t.Parent = bp
+    end
 end)
